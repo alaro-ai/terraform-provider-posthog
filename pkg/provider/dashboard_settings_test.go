@@ -74,7 +74,6 @@ provider "posthog" {
  host = %q
  project_id = "123"
  api_key = "test-api-key"
- organization_id = ""
 }
 resource "posthog_dashboard_layout" "test" {
  dashboard_id = 7
