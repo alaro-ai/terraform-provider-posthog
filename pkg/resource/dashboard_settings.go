@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 
@@ -56,6 +57,16 @@ func (o *DashboardLayoutOps) ApplyConfig(_ context.Context, config DashboardLayo
 func dashboardObjectState(raw json.RawMessage) core.NormalizedJSON {
 	if len(raw) == 0 || string(raw) == "null" {
 		return core.NewNormalizedJSONValue("{}")
+	}
+	// Imports lack a prior value for semantic comparison. Match jsonencode's
+	// compact, sorted object keys without rounding large numeric filter IDs.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var object map[string]any
+	if decoder.Decode(&object) == nil {
+		if canonical, err := json.Marshal(object); err == nil {
+			return core.NewNormalizedJSONValue(string(canonical))
+		}
 	}
 	return core.NewNormalizedJSONValue(string(raw))
 }
