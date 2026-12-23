@@ -34,20 +34,30 @@ resource "posthog_insight" "signups" {
 resource "posthog_dashboard_layout" "engineering" {
   dashboard_id = posthog_dashboard.engineering.id
 
+  group_display = "tabs"
+  groups_json = jsonencode({
+    traffic = { title = "Traffic", color = "blue", collapsed = false }
+    growth  = { title = "Growth", color = "green", collapsed = false }
+  })
+  filters_json = jsonencode({ date_from = "-30d" })
+
   tiles = [
     # Text tile acting as a section header
     {
+      group_key    = "traffic"
       text_body    = "## Key Metrics"
       layouts_json = jsonencode({ sm = { x = 0, y = 0, w = 12, h = 1 } })
     },
     # Insight tiles positioned below the header
     {
+      group_key        = "traffic"
       insight_id       = posthog_insight.pageviews.id
       layouts_json     = jsonencode({ sm = { x = 0, y = 1, w = 6, h = 4 } })
       color            = "blue"
       show_description = false
     },
     {
+      group_key        = "growth"
       insight_id       = posthog_insight.signups.id
       layouts_json     = jsonencode({ sm = { x = 6, y = 1, w = 6, h = 4 } })
       show_description = false

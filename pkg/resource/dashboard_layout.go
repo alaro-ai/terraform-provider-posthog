@@ -25,6 +25,7 @@ import (
 )
 
 type TileTFModel struct {
+	GroupKey        types.String        `tfsdk:"group_key"`
 	TileID          types.Int64         `tfsdk:"tile_id"`
 	InsightID       types.Int64         `tfsdk:"insight_id"`
 	TextBody        types.String        `tfsdk:"text_body"`
@@ -42,6 +43,9 @@ func (t TileTFModel) IsTextTile() bool {
 }
 
 type DashboardLayoutTFModel struct {
+	GroupDisplay types.String        `tfsdk:"group_display"`
+	GroupsJSON   core.NormalizedJSON `tfsdk:"groups_json"`
+	FiltersJSON  core.NormalizedJSON `tfsdk:"filters_json"`
 	core.BaseInt64Identifiable
 	core.BaseProjectID
 	DashboardID types.Int64 `tfsdk:"dashboard_id"`
@@ -51,6 +55,7 @@ type DashboardLayoutTFModel struct {
 var tilesObjectType = types.ObjectType{
 	AttrTypes: map[string]attr.Type{
 		"tile_id":          types.Int64Type,
+		"group_key":        types.StringType,
 		"insight_id":       types.Int64Type,
 		"text_body":        types.StringType,
 		"color":            types.StringType,
@@ -96,6 +101,12 @@ func (o *DashboardLayoutOps) Schema() schema.Schema {
 				},
 			},
 			"project_id": core.ProjectIDSchemaAttribute(),
+			"group_display": schema.StringAttribute{
+				Optional: true, Computed: true, Validators: []validator.String{stringvalidator.OneOf("tabs", "sections")},
+				MarkdownDescription: "Show tile groups as tabs or sections. Omit to leave the saved mode unchanged.",
+			},
+			"groups_json":  dashboardObjectAttribute("Group settings keyed by tile group_key. Each value can specify title, color and collapsed. Replaces the whole map. Set to jsonencode({}) to clear or omit to leave unchanged."),
+			"filters_json": dashboardObjectAttribute("Saved dashboard filters as a JSON object, including date_from and date_to. Set to jsonencode({}) to clear or omit to leave unchanged."),
 			"dashboard_id": schema.Int64Attribute{
 				Required:            true,
 				MarkdownDescription: "PostHog dashboard ID.",
@@ -134,6 +145,10 @@ func (o *DashboardLayoutOps) Schema() schema.Schema {
 							Validators: []validator.String{
 								stringvalidator.LengthAtLeast(1),
 							},
+						},
+						"group_key": schema.StringAttribute{
+							Optional: true, Computed: true, Validators: []validator.String{stringvalidator.LengthAtMost(100)},
+							MarkdownDescription: "Group containing this tile. Use an empty string to ungroup. Omit to preserve the existing group.",
 						},
 						"show_description": schema.BoolAttribute{
 							Optional:            true,
@@ -325,6 +340,7 @@ func (o *DashboardLayoutOps) MapResponseToModel(ctx context.Context, resp httpcl
 	// DashboardID is set here to handle the import case where it was not provided by the import parser.
 	model.ID = types.Int64Value(resp.ID)
 	model.DashboardID = types.Int64Value(resp.ID)
+	model.readSettings(resp)
 
 	configTiles, d := extractTilesFromModel(ctx, *model)
 	diags.Append(d...)
@@ -346,13 +362,13 @@ func (o *DashboardLayoutOps) MapResponseToModel(ctx context.Context, resp httpcl
 	return diags
 }
 
-func (o *DashboardLayoutOps) Create(ctx context.Context, client httpclient.PosthogClient, model DashboardLayoutTFModel, _ httpclient.DashboardLayoutPatchRequest) (httpclient.DashboardLayoutResponse, error) {
+func (o *DashboardLayoutOps) Create(ctx context.Context, client httpclient.PosthogClient, model DashboardLayoutTFModel, request httpclient.DashboardLayoutPatchRequest) (httpclient.DashboardLayoutResponse, error) {
 	declaredTiles, diags := extractTilesFromModel(ctx, model)
 	if diags.HasError() {
 		return httpclient.DashboardLayoutResponse{}, fmt.Errorf("extracting tiles from config: %s", diags.Errors()[0].Detail())
 	}
 
-	resp, _, err := reconcileAndPatch(ctx, &client, model.GetEffectiveProjectID(), model.DashboardID.ValueInt64(), declaredTiles)
+	resp, _, err := reconcileAndPatch(ctx, &client, model.GetEffectiveProjectID(), model.DashboardID.ValueInt64(), declaredTiles, request)
 	return resp, err
 }
 
@@ -370,19 +386,19 @@ func (o *DashboardLayoutOps) Read(ctx context.Context, client httpclient.Posthog
 	return c.GetDashboardLayout(ctx, projectID, dashboardID)
 }
 
-func (o *DashboardLayoutOps) Update(ctx context.Context, client httpclient.PosthogClient, model DashboardLayoutTFModel, _ httpclient.DashboardLayoutPatchRequest) (httpclient.DashboardLayoutResponse, httpclient.HTTPStatusCode, error) {
+func (o *DashboardLayoutOps) Update(ctx context.Context, client httpclient.PosthogClient, model DashboardLayoutTFModel, request httpclient.DashboardLayoutPatchRequest) (httpclient.DashboardLayoutResponse, httpclient.HTTPStatusCode, error) {
 	dashboardID := model.DashboardID.ValueInt64()
 	raw, ok := o.planTilesByDashboard.LoadAndDelete(dashboardID)
 	if !ok {
 		return httpclient.DashboardLayoutResponse{}, 0, fmt.Errorf("plan tiles not found for dashboard %d; this is a provider bug", dashboardID)
 	}
-	return reconcileAndPatch(ctx, &client, model.GetEffectiveProjectID(), dashboardID, raw.([]TileTFModel))
+	return reconcileAndPatch(ctx, &client, model.GetEffectiveProjectID(), dashboardID, raw.([]TileTFModel), request)
 }
 
 // reconcileAndPatch performs a GET-reconcile-PATCH flow.
 // It reads the current dashboard state, correlates declared tiles with API tiles,
 // re-associates any missing insights, and applies the resulting patch.
-func reconcileAndPatch(ctx context.Context, client *httpclient.PosthogClient, projectID string, dashboardIDInt int64, declaredTiles []TileTFModel) (httpclient.DashboardLayoutResponse, httpclient.HTTPStatusCode, error) {
+func reconcileAndPatch(ctx context.Context, client *httpclient.PosthogClient, projectID string, dashboardIDInt int64, declaredTiles []TileTFModel, request httpclient.DashboardLayoutPatchRequest) (httpclient.DashboardLayoutResponse, httpclient.HTTPStatusCode, error) {
 	dashboardID := strconv.FormatInt(dashboardIDInt, 10)
 
 	apiResp, statusCode, err := client.GetDashboardLayout(ctx, projectID, dashboardID)
@@ -416,11 +432,12 @@ func reconcileAndPatch(ctx context.Context, client *httpclient.PosthogClient, pr
 		}
 	}
 
-	if len(patchItems) == 0 {
+	if len(patchItems) == 0 && request.Groups == nil && request.GroupDisplay == nil && request.Filters == nil {
 		return apiResp, 200, nil
 	}
 
-	return client.UpdateDashboardLayout(ctx, projectID, dashboardID, httpclient.DashboardLayoutPatchRequest{Tiles: patchItems})
+	request.Tiles = patchItems
+	return client.UpdateDashboardLayout(ctx, projectID, dashboardID, request)
 }
 
 func (o *DashboardLayoutOps) Delete(ctx context.Context, client httpclient.PosthogClient, model DashboardLayoutTFModel) (httpclient.HTTPStatusCode, error) {
@@ -604,6 +621,9 @@ func buildTilePatchItem(ctx context.Context, tileID int64, declared TileTFModel)
 		ID: tileID,
 	}
 
+	if core.IsKnown(declared.GroupKey) {
+		item.GroupKey = declared.GroupKey.ValueStringPointer()
+	}
 	if core.IsKnown(declared.LayoutsJSON) {
 		var layouts map[string]interface{}
 		if err := json.Unmarshal([]byte(declared.LayoutsJSON.ValueString()), &layouts); err == nil {
@@ -669,6 +689,7 @@ func apiTileToTFModel(t httpclient.DashboardTile) TileTFModel {
 	}
 
 	tile.ShowDescription = core.PtrToBool(t.ShowDescription)
+	tile.GroupKey = core.PtrToStringNullIfEmptyTrimmed(t.GroupKey)
 
 	if len(t.Layouts) > 0 {
 		bytes, err := json.Marshal(t.Layouts)
@@ -701,7 +722,11 @@ func mapTilesToState(apiTiles []httpclient.DashboardTile, configTiles []TileTFMo
 	var result []TileTFModel
 	for i := range configTiles {
 		if matches[i] != nil {
-			result = append(result, apiTileToTFModel(*matches[i]))
+			tile := apiTileToTFModel(*matches[i])
+			if tile.GroupKey.IsNull() && core.IsKnown(configTiles[i].GroupKey) && configTiles[i].GroupKey.ValueString() == "" {
+				tile.GroupKey = types.StringValue("")
+			}
+			result = append(result, tile)
 		}
 		// Tile not found in API: omit from state (will trigger recreation on next plan).
 	}

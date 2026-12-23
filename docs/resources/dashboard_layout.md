@@ -49,20 +49,30 @@ resource "posthog_insight" "signups" {
 resource "posthog_dashboard_layout" "engineering" {
   dashboard_id = posthog_dashboard.engineering.id
 
+  group_display = "tabs"
+  groups_json = jsonencode({
+    traffic = { title = "Traffic", color = "blue", collapsed = false }
+    growth  = { title = "Growth", color = "green", collapsed = false }
+  })
+  filters_json = jsonencode({ date_from = "-30d" })
+
   tiles = [
     # Text tile acting as a section header
     {
+      group_key    = "traffic"
       text_body    = "## Key Metrics"
       layouts_json = jsonencode({ sm = { x = 0, y = 0, w = 12, h = 1 } })
     },
     # Insight tiles positioned below the header
     {
+      group_key        = "traffic"
       insight_id       = posthog_insight.pageviews.id
       layouts_json     = jsonencode({ sm = { x = 0, y = 1, w = 6, h = 4 } })
       color            = "blue"
       show_description = false
     },
     {
+      group_key        = "growth"
       insight_id       = posthog_insight.signups.id
       layouts_json     = jsonencode({ sm = { x = 6, y = 1, w = 6, h = 4 } })
       show_description = false
@@ -111,6 +121,9 @@ resource "posthog_dashboard_layout" "dynamic" {
 
 ### Optional
 
+- `filters_json` (String) Saved dashboard filters as a JSON object, including date_from and date_to. Set to jsonencode({}) to clear or omit to leave unchanged.
+- `group_display` (String) Show tile groups as tabs or sections. Omit to leave the saved mode unchanged.
+- `groups_json` (String) Group settings keyed by tile group_key. Each value can specify title, color and collapsed. Replaces the whole map. Set to jsonencode({}) to clear or omit to leave unchanged.
 - `project_id` (String) Project ID (environment) for this resource. Overrides the provider-level project_id.
 
 ### Read-Only
@@ -123,6 +136,7 @@ resource "posthog_dashboard_layout" "dynamic" {
 Optional:
 
 - `color` (String) Background color of the tile. Valid values are defined by the PostHog API; see [InsightColor in types.ts](https://github.com/PostHog/posthog/blob/master/frontend/src/types.ts#L2154) for the current list.
+- `group_key` (String) Group containing this tile. Use an empty string to ungroup. Omit to preserve the existing group.
 - `insight_id` (Number) ID of the insight to display. Exactly one of insight_id or text_body must be set.
 - `layouts_json` (String) JSON object with breakpoint keys `sm` and/or `xs`, each containing position properties: `x`, `y`, `w`, `h` (required), and optionally `minW`, `minH` (e.g. `{"sm":{"x":0,"y":0,"w":6,"h":5},"xs":{"x":0,"y":0,"w":1,"h":5}}`). Semantic JSON equality is used to suppress phantom diffs.
 - `show_description` (Boolean) Whether to show the insight description on the tile. Omit the field to clear it back to the PostHog API default (`null`).

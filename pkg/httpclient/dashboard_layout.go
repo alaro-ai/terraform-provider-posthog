@@ -16,6 +16,7 @@ type DashboardTileText struct {
 }
 
 type DashboardTile struct {
+	GroupKey        *string                `json:"group_key,omitempty"`
 	ID              int64                  `json:"id"`
 	Insight         *DashboardTileInsight  `json:"insight,omitempty"`
 	Text            *DashboardTileText     `json:"text,omitempty"`
@@ -26,8 +27,14 @@ type DashboardTile struct {
 }
 
 type DashboardLayoutResponse struct {
-	ID    int64           `json:"id"`
-	Tiles []DashboardTile `json:"tiles"`
+	Customization struct {
+		GroupDisplay *string         `json:"group_display"`
+		Groups       json.RawMessage `json:"groups"`
+	} `json:"customization"`
+	Filters          json.RawMessage `json:"filters"`
+	PersistedFilters json.RawMessage `json:"persisted_filters"`
+	ID               int64           `json:"id"`
+	Tiles            []DashboardTile `json:"tiles"`
 }
 
 type DashboardTileTextPatch struct {
@@ -35,6 +42,7 @@ type DashboardTileTextPatch struct {
 }
 
 type DashboardTilePatchItem struct {
+	GroupKey             *string                 `json:"group_key,omitempty"`
 	ID                   int64                   `json:"id,omitempty"`
 	Deleted              *bool                   `json:"deleted,omitempty"`
 	Color                *string                 `json:"color,omitempty"`
@@ -45,11 +53,15 @@ type DashboardTilePatchItem struct {
 }
 
 type DashboardLayoutPatchRequest struct {
-	Tiles []DashboardTilePatchItem `json:"tiles"`
+	GroupDisplay *string                  `json:"group_display,omitempty"`
+	Groups       json.RawMessage          `json:"groups,omitempty"`
+	Filters      json.RawMessage          `json:"filters,omitempty"`
+	Tiles        []DashboardTilePatchItem `json:"tiles,omitempty"`
 }
 
 func (i DashboardTilePatchItem) MarshalJSON() ([]byte, error) {
 	type dashboardTilePatchItemAlias struct {
+		GroupKey        *string                 `json:"group_key,omitempty"`
 		ID              int64                   `json:"id,omitempty"`
 		Deleted         *bool                   `json:"deleted,omitempty"`
 		Color           *string                 `json:"color,omitempty"`
@@ -59,6 +71,7 @@ func (i DashboardTilePatchItem) MarshalJSON() ([]byte, error) {
 	}
 
 	payload := dashboardTilePatchItemAlias{
+		GroupKey:        i.GroupKey,
 		ID:              i.ID,
 		Deleted:         i.Deleted,
 		Color:           i.Color,
